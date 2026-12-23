@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requirePushIngestUser } from '@/lib/pushIngest';
+import { isRecurringFrequency, RECURRING_FREQUENCIES } from '@/lib/recurring';
 import { SyncBillInput, syncRecurringForUser } from '@/lib/recurringSync';
-
-const FREQUENCIES = ['monthly', 'weekly', 'biweekly'] as const;
 
 function parseSyncBody(body: unknown): { bills: SyncBillInput[] } | { error: string } {
   const list = Array.isArray(body) ? body : null;
@@ -30,8 +29,10 @@ function parseSyncBody(body: unknown): { bills: SyncBillInput[] } | { error: str
       return { error: `bills[${i}].amount must be a positive number` };
     }
     const frequency = r.frequency;
-    if (typeof frequency !== 'string' || !FREQUENCIES.includes(frequency as (typeof FREQUENCIES)[number])) {
-      return { error: `bills[${i}].frequency must be monthly, weekly, or biweekly` };
+    if (!isRecurringFrequency(frequency)) {
+      return {
+        error: `bills[${i}].frequency must be ${RECURRING_FREQUENCIES.join(', ')}`,
+      };
     }
     let typicalDayOfMonth: number | undefined;
     if (r.typicalDayOfMonth !== undefined && r.typicalDayOfMonth !== null) {

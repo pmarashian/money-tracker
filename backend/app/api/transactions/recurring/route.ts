@@ -3,12 +3,13 @@ import { getCurrentUser } from "../../../../lib/auth";
 import { redisOps } from "../../../../lib/redis";
 import {
   detectRecurringTransactions,
+  isRecurringFrequency,
+  monthlyEquivalent,
+  recurringFrequencyErrorMessage,
   storeRecurringPatterns,
   type RecurringPattern,
 } from "../../../../lib/recurring";
 import { triggerSnapshotRecompute } from "../../../../lib/snapshotRecomputeTrigger";
-
-const FREQUENCIES = ["monthly", "weekly", "biweekly"] as const;
 
 function getRecurringKey(userId: string): string {
   return `mt:recurring:${userId}`;
@@ -37,11 +38,8 @@ function validatePattern(body: unknown): {
   if (!Number.isFinite(amount) || amount <= 0)
     return { error: "Amount must be a positive number" };
   const frequency = b.frequency;
-  if (
-    typeof frequency !== "string" ||
-    !FREQUENCIES.includes(frequency as (typeof FREQUENCIES)[number])
-  ) {
-    return { error: "Frequency must be monthly, weekly, or biweekly" };
+  if (!isRecurringFrequency(frequency)) {
+    return { error: recurringFrequencyErrorMessage() };
   }
   let typicalDayOfMonth: number | undefined;
   if (b.typicalDayOfMonth !== undefined && b.typicalDayOfMonth !== null) {
@@ -92,17 +90,7 @@ export async function GET(request: NextRequest) {
     // Calculate total monthly expenses
     let totalMonthly = 0;
     for (const pattern of activePatterns) {
-      switch (pattern.frequency) {
-        case "monthly":
-          totalMonthly += pattern.amount;
-          break;
-        case "weekly":
-          totalMonthly += pattern.amount * 4; // Assume 4 weeks in a month
-          break;
-        case "biweekly":
-          totalMonthly += pattern.amount * 2; // Assume 2 weeks in a month
-          break;
-      }
+      totalMonthly += monthlyEquivalent(pattern.amount, pattern.frequency);
     }
 
     return NextResponse.json({
@@ -150,17 +138,7 @@ export async function POST(request: NextRequest) {
 
     const activeList = list.filter((p) => !p.inactive && !p.paused);
     for (const pattern of activeList) {
-      switch (pattern.frequency) {
-        case "monthly":
-          totalMonthly += pattern.amount;
-          break;
-        case "weekly":
-          totalMonthly += pattern.amount * 4; // Assume 4 weeks in a month
-          break;
-        case "biweekly":
-          totalMonthly += pattern.amount * 2; // Assume 2 weeks in a month
-          break;
-      }
+      totalMonthly += monthlyEquivalent(pattern.amount, pattern.frequency);
     }
 
     return NextResponse.json(
@@ -233,16 +211,13 @@ export async function PATCH(request: NextRequest) {
       list[index].amount = amount;
     }
     if (b.frequency !== undefined) {
-      if (
-        typeof b.frequency !== "string" ||
-        !FREQUENCIES.includes(b.frequency as (typeof FREQUENCIES)[number])
-      ) {
+      if (!isRecurringFrequency(b.frequency)) {
         return NextResponse.json(
-          { error: "Frequency must be monthly, weekly, or biweekly" },
+          { error: recurringFrequencyErrorMessage() },
           { status: 400 },
         );
       }
-      list[index].frequency = b.frequency as RecurringPattern["frequency"];
+      list[index].frequency = b.frequency;
     }
     if (b.typicalDayOfMonth !== undefined && b.typicalDayOfMonth !== null) {
       const d =

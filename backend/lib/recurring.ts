@@ -3,10 +3,49 @@ import { NormalizedTransaction } from './csv';
 
 export type Transaction = NormalizedTransaction;
 
+/** Canonical recurring bill frequencies accepted by sync, assistant, and UI. */
+export const RECURRING_FREQUENCIES = [
+  'monthly',
+  'weekly',
+  'biweekly',
+  'semiannual',
+  'annual',
+] as const;
+
+export type RecurringFrequency = (typeof RECURRING_FREQUENCIES)[number];
+
+export function isRecurringFrequency(value: unknown): value is RecurringFrequency {
+  return (
+    typeof value === 'string' &&
+    (RECURRING_FREQUENCIES as readonly string[]).includes(value)
+  );
+}
+
+export function recurringFrequencyErrorMessage(capitalize = true): string {
+  const list = RECURRING_FREQUENCIES.join(', ');
+  return capitalize ? `Frequency must be ${list}` : `frequency must be ${list}`;
+}
+
+/** Approximate month contribution for totals / health rollups. */
+export function monthlyEquivalent(amount: number, frequency: RecurringFrequency): number {
+  switch (frequency) {
+    case 'weekly':
+      return amount * 4;
+    case 'biweekly':
+      return amount * 2;
+    case 'monthly':
+      return amount;
+    case 'semiannual':
+      return amount / 6;
+    case 'annual':
+      return amount / 12;
+  }
+}
+
 export interface RecurringPattern {
   name: string;
   amount: number;
-  frequency: 'monthly' | 'weekly' | 'biweekly';
+  frequency: RecurringFrequency;
   typicalDayOfMonth?: number;
   /** Stable row id (assistant create / updates) */
   id?: string;

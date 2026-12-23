@@ -18,7 +18,7 @@ const HOLIDAYS = new Set([
 export interface ProjectionBill {
   name: string;
   amount: number;
-  frequency: 'monthly' | 'weekly' | 'biweekly';
+  frequency: RecurringPattern['frequency'];
   typicalDom: number;
   lastDate: string;
   isRent: boolean;
@@ -167,6 +167,29 @@ export function computeFollowingBonusDate(
   return pays.reduce((max, p) => (p.actual > max ? p.actual : max), pays[0].actual);
 }
 
+function calendarMonthStep(frequency: ProjectionBill['frequency']): number {
+  switch (frequency) {
+    case 'annual':
+      return 12;
+    case 'semiannual':
+      return 6;
+    default:
+      return 1;
+  }
+}
+
+/** Min days after lastDate before another calendar debit counts (avoids double-hits). */
+function minGapDaysForFrequency(frequency: ProjectionBill['frequency']): number {
+  switch (frequency) {
+    case 'annual':
+      return 300;
+    case 'semiannual':
+      return 150;
+    default:
+      return 15;
+  }
+}
+
 function billDates(bill: ProjectionBill, start: string, end: string): string[] {
   const startD = parseDateOnlyUtc(start);
   const endD = parseDateOnlyUtc(end);
@@ -200,10 +223,14 @@ function billDates(bill: ProjectionBill, start: string, end: string): string[] {
     return out;
   }
 
-  let y = startD.getUTCFullYear();
-  let m = startD.getUTCMonth() + 1;
-  [y, m] = addMonths(y, m, -1);
-  for (let i = 0; i < 8; i += 1) {
+  // monthly / semiannual / annual: step month periods forward from lastDate
+  const monthStep = calendarMonthStep(bill.frequency);
+  const minGap = minGapDaysForFrequency(bill.frequency);
+  let y = lastD.getUTCFullYear();
+  let m = lastD.getUTCMonth() + 1;
+  [y, m] = addMonths(y, m, monthStep);
+  const iterations = Math.ceil(36 / monthStep) + 2;
+  for (let i = 0; i < iterations; i += 1) {
     let occurrence: Date;
     if (bill.isRent) {
       const dom = lastDayOfMonth(y, m);
@@ -212,11 +239,12 @@ function billDates(bill: ProjectionBill, start: string, end: string): string[] {
       const dom = Math.min(bill.typicalDom, lastDayOfMonth(y, m));
       occurrence = rollForward(new Date(Date.UTC(y, m - 1, dom)));
     }
-    const minGapDays = (occurrence.getTime() - lastD.getTime()) / (24 * 60 * 60 * 1000);
-    if (minGapDays >= 15 && occurrence >= startD && occurrence <= endD) {
+    if (occurrence > endD) break;
+    const gapDays = (occurrence.getTime() - lastD.getTime()) / (24 * 60 * 60 * 1000);
+    if (gapDays >= minGap && occurrence >= startD) {
       out.push(formatDateOnlyUtc(occurrence));
     }
-    [y, m] = addMonths(y, m, 1);
+    [y, m] = addMonths(y, m, monthStep);
   }
   return out.sort();
 }
@@ -331,24 +359,38 @@ export function isRentRecurring(pattern: RecurringPattern): boolean {
   return (pattern.externalKey ?? '').toLowerCase().includes('rent');
 }
 
+function approxPeriodDays(frequency: RecurringPattern['frequency']): number {
+  switch (frequency) {
+    case 'weekly':
+      return 7;
+    case 'biweekly':
+      return 14;
+    case 'semiannual':
+      return 182;
+    case 'annual':
+      return 365;
+    case 'monthly':
+    default:
+      return 30;
+  }
+}
+
 export function recurringToProjectionBill(
   pattern: RecurringPattern,
   today: string
 ): ProjectionBill {
-  const step =
-    pattern.frequency === 'weekly' ? 7 : pattern.frequency === 'biweekly' ? 14 : null;
+  const periodDays = approxPeriodDays(pattern.frequency);
+  const isWeekBased =
+    pattern.frequency === 'weekly' || pattern.frequency === 'biweekly';
   let lastDate: string;
   if (pattern.nextDate) {
     const nd = parseDateOnlyUtc(pattern.nextDate);
-    if (step) {
-      lastDate = formatDateOnlyUtc(addDaysUtc(nd, -step));
-    } else {
-      lastDate = formatDateOnlyUtc(addDaysUtc(nd, -30));
-    }
-  } else if (step) {
+    lastDate = formatDateOnlyUtc(addDaysUtc(nd, -periodDays));
+  } else if (isWeekBased) {
     lastDate = today;
   } else {
-    lastDate = formatDateOnlyUtc(addDaysUtc(parseDateOnlyUtc(today), -16));
+    // Place lastDate one period before today so the next step lands in-window.
+    lastDate = formatDateOnlyUtc(addDaysUtc(parseDateOnlyUtc(today), -periodDays));
   }
 
   let pinWeekday: number | undefined;
@@ -377,7 +419,13 @@ export function recurringToProjectionBill(
 }
 
 export function nextBillDate(bill: ProjectionBill, today: string): string | null {
-  const dates = billDates(bill, today, formatDateOnlyUtc(addDaysUtc(parseDateOnlyUtc(today), 70)));
+  const horizonDays =
+    bill.frequency === 'annual' ? 400 : bill.frequency === 'semiannual' ? 200 : 70;
+  const dates = billDates(
+    bill,
+    today,
+    formatDateOnlyUtc(addDaysUtc(parseDateOnlyUtc(today), horizonDays))
+  );
   return dates[0] ?? null;
 }
 

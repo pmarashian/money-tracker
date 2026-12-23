@@ -78,27 +78,44 @@ function getLastDayOfMonth(year: number, month: number): number {
 }
 
 /**
- * Count how many times a monthly expense (on typicalDayOfMonth) falls in [now, endDate].
+ * Count how many times a calendar expense (on typicalDayOfMonth) falls in [now, endDate].
  * Uses UTC for calendar math so it matches now/endDate (UTC midnight).
+ * @param monthStep 1 = monthly, 6 = semiannual, 12 = annual
  */
-function countMonthlyOccurrences(now: Date, endDate: Date, typicalDayOfMonth: number): number {
+function countCalendarOccurrences(
+  now: Date,
+  endDate: Date,
+  typicalDayOfMonth: number,
+  monthStep: number
+): number {
   const day = Math.min(typicalDayOfMonth, 31);
   let count = 0;
   let y = now.getUTCFullYear();
   let m = now.getUTCMonth();
-  while (true) {
+  // Walk back one step so the first candidate can land on/after now.
+  m -= monthStep;
+  while (m < 0) {
+    m += 12;
+    y -= 1;
+  }
+  // Bound loops for safety (projection windows are short).
+  for (let i = 0; i < 48; i += 1) {
     const lastDay = getLastDayOfMonth(y, m + 1);
     const occurrenceDay = Math.min(day, lastDay);
     const occurrence = new Date(Date.UTC(y, m, occurrenceDay));
     if (occurrence > endDate) break;
     if (occurrence >= now) count += 1;
-    m += 1;
-    if (m > 11) {
-      m = 0;
+    m += monthStep;
+    while (m > 11) {
+      m -= 12;
       y += 1;
     }
   }
   return count;
+}
+
+function countMonthlyOccurrences(now: Date, endDate: Date, typicalDayOfMonth: number): number {
+  return countCalendarOccurrences(now, endDate, typicalDayOfMonth, 1);
 }
 
 /**
@@ -140,6 +157,22 @@ function calculateOutflows(recurringPatterns: RecurringPattern[], projectionDays
           ? typicalDayOfMonth
           : 15;
         totalOutflows += amount * countMonthlyOccurrences(now, endDate, day);
+        break;
+      }
+
+      case 'semiannual': {
+        const day = typicalDayOfMonth != null && typicalDayOfMonth >= 1 && typicalDayOfMonth <= 31
+          ? typicalDayOfMonth
+          : 15;
+        totalOutflows += amount * countCalendarOccurrences(now, endDate, day, 6);
+        break;
+      }
+
+      case 'annual': {
+        const day = typicalDayOfMonth != null && typicalDayOfMonth >= 1 && typicalDayOfMonth <= 31
+          ? typicalDayOfMonth
+          : 15;
+        totalOutflows += amount * countCalendarOccurrences(now, endDate, day, 12);
         break;
       }
     }

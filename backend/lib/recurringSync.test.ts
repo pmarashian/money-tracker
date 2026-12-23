@@ -76,4 +76,33 @@ describe('mergeRecurringFromSync', () => {
     expect(recurring[0].inactive).toBe(true);
     expect(diff.deactivated).toEqual(['chase:old']);
   });
+
+  it('stores semiannual and annual frequencies from sync', () => {
+    const { recurring, diff } = mergeRecurringFromSync(
+      [],
+      [
+        bill({
+          externalKey: 'chase:aaa-auto',
+          name: 'AAA Auto Insurance',
+          amount: 1340,
+          frequency: 'semiannual',
+          typicalDayOfMonth: 12,
+          nextDate: '2026-09-12',
+        }),
+        bill({
+          externalKey: 'chase:washburn',
+          name: "Washburn's",
+          amount: 875,
+          frequency: 'annual',
+          typicalDayOfMonth: 3,
+          nextDate: '2027-03-03',
+        }),
+      ]
+    );
+    expect(diff.added).toEqual(['chase:aaa-auto', 'chase:washburn']);
+    expect(recurring[0].frequency).toBe('semiannual');
+    expect(recurring[1].frequency).toBe('annual');
+    expect(recurring[0].amount).toBe(1340);
+    expect(recurring[1].nextDate).toBe('2027-03-03');
+  });
 });

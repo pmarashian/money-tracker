@@ -12,6 +12,51 @@ Authorization: Bearer <MT_PUSH_TOKEN>
 
 If `MT_PUSH_TOKEN` is unset → `503`. Set `MT_PUSH_DEFAULT_USER_EMAIL` to the app user's login email (single-user setup).
 
+## GET / PATCH `/api/settings/sync`
+
+Read or partially update projection settings for the default push user.
+
+### GET
+
+**Response `200`:**
+
+```json
+{
+  "ok": true,
+  "email": "you@example.com",
+  "userId": "uuid",
+  "settings": {
+    "balance": 0,
+    "paycheckAmount": 2150,
+    "nextBonusDate": "2026-10-31",
+    "bonusAmount": 0,
+    "nextPaycheckDate": "2026-10-17",
+    "timezone": "America/New_York",
+    "minBalance": 500
+  }
+}
+```
+
+### PATCH
+
+**Request body:** JSON object with one or more of:
+
+`balance`, `paycheckAmount`, `nextBonusDate`, `bonusAmount`, `nextPaycheckDate`, `timezone`, `minBalance`
+
+```json
+{
+  "paycheckAmount": 2150,
+  "nextPaycheckDate": "2026-10-17",
+  "nextBonusDate": "2026-10-31",
+  "minBalance": 500,
+  "timezone": "America/New_York"
+}
+```
+
+**Response `200`:** same shape as GET with the updated `settings`. Triggers an in-app snapshot recompute (same as the signed-in Settings PATCH).
+
+Missing / invalid bearer → `401`. Unconfigured push token / default email → `503`.
+
 ## GET `/api/inputs`
 
 Returns projection inputs for the default push user.
@@ -69,7 +114,7 @@ Merge Chase-detected bills into recurring storage.
 ```
 
 - `externalKey` (string, required) — stable match key
-- `name`, `amount`, `frequency` (`monthly` | `weekly` | `biweekly`) — required
+- `name`, `amount`, `frequency` (`monthly` | `weekly` | `biweekly` | `semiannual` | `annual`) — required
 - `typicalDayOfMonth`, `nextDate` — optional
 
 **Response `200`:**

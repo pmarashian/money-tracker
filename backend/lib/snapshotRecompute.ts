@@ -83,9 +83,11 @@ export async function recomputeSnapshotForUser(
 
   const bills = activeRecurringBills(recurring, today);
   const minBalance =
-    typeof assistant.min_balance === 'number' && Number.isFinite(assistant.min_balance)
-      ? assistant.min_balance
-      : DEFAULT_MIN_BALANCE;
+    typeof settings.minBalance === 'number' && Number.isFinite(settings.minBalance)
+      ? settings.minBalance
+      : typeof assistant.min_balance === 'number' && Number.isFinite(assistant.min_balance)
+        ? assistant.min_balance
+        : DEFAULT_MIN_BALANCE;
   const topoffRoundUp =
     typeof assistant.topoff_round_up === 'number' && Number.isFinite(assistant.topoff_round_up)
       ? assistant.topoff_round_up

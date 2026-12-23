@@ -1,8 +1,11 @@
 import { randomUUID } from 'crypto';
-import { RecurringPattern, storeRecurringPatterns } from './recurring';
+import {
+  isRecurringFrequency,
+  RecurringPattern,
+  recurringFrequencyErrorMessage,
+  storeRecurringPatterns,
+} from './recurring';
 import { loadRecurringList } from './recurringSync';
-
-const FREQUENCIES = ['monthly', 'weekly', 'biweekly'] as const;
 
 export type AssistantRecurringActionName =
   | 'create'
@@ -61,7 +64,7 @@ export interface AssistantRecurringApplyResult {
 }
 
 function isFrequency(value: unknown): value is RecurringPattern['frequency'] {
-  return typeof value === 'string' && FREQUENCIES.includes(value as (typeof FREQUENCIES)[number]);
+  return isRecurringFrequency(value);
 }
 
 function normalizeName(value: string): string {
@@ -151,7 +154,7 @@ function applyCreate(
     return {
       action: 'create',
       status: 'error',
-      error: 'frequency must be monthly, weekly, or biweekly',
+      error: recurringFrequencyErrorMessage(false),
     };
   }
   const dayResult = parseDay(action);
@@ -276,7 +279,7 @@ function applyUpdate(
     }
     if (action.frequency !== undefined) {
       if (!isFrequency(action.frequency)) {
-        return 'frequency must be monthly, weekly, or biweekly';
+        return recurringFrequencyErrorMessage(false);
       }
       row.frequency = action.frequency;
     }

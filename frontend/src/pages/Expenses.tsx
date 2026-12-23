@@ -20,7 +20,7 @@ import { useRetroPageLoading } from '../hooks/useRetroPageLoading';
 interface RecurringPattern {
   name: string;
   amount: number;
-  frequency: 'monthly' | 'weekly' | 'biweekly';
+  frequency: 'monthly' | 'weekly' | 'biweekly' | 'semiannual' | 'annual';
   typicalDayOfMonth?: number;
   source?: 'auto' | 'manual';
   userEdited?: boolean;
@@ -34,6 +34,8 @@ const FREQUENCY_OPTIONS: { value: RecurringPattern['frequency']; label: string }
   { value: 'monthly', label: 'Monthly' },
   { value: 'weekly', label: 'Weekly' },
   { value: 'biweekly', label: 'Bi-weekly' },
+  { value: 'semiannual', label: 'Semiannual' },
+  { value: 'annual', label: 'Annual' },
 ];
 
 function expenseSourceTag(expense: RecurringPattern): string | undefined {
@@ -195,6 +197,10 @@ const Expenses: React.FC = () => {
         return 'Weekly';
       case 'biweekly':
         return 'Bi-weekly';
+      case 'semiannual':
+        return 'Semiannual';
+      case 'annual':
+        return 'Annual';
       default:
         return frequency;
     }

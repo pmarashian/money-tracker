@@ -150,10 +150,12 @@ function parseAndValidateResponse(content: string | null): RecurringPattern[] {
 }
 
 /** Max days since last occurrence to consider a pattern still active. */
-const MAX_DAYS_SINCE_LAST_OCCURRENCE: Record<Frequency, number> = {
+const MAX_DAYS_SINCE_LAST_OCCURRENCE: Record<string, number> = {
   monthly: 60,
   biweekly: 21,
   weekly: 14,
+  semiannual: 200,
+  annual: 400,
 };
 
 /**
@@ -175,7 +177,7 @@ function filterStalePatterns(
     if (!lastDateStr) return true;
     const last = new Date(lastDateStr);
     if (Number.isNaN(last.getTime())) return true;
-    const maxDays = MAX_DAYS_SINCE_LAST_OCCURRENCE[p.frequency];
+    const maxDays = MAX_DAYS_SINCE_LAST_OCCURRENCE[p.frequency] ?? 60;
     const daysSince = Math.round((ref.getTime() - last.getTime()) / (1000 * 60 * 60 * 24));
     return daysSince <= maxDays;
   });

@@ -25,7 +25,11 @@ vi.mock('./redis', () => ({
   },
 }));
 
-import { getTodayInUserTz, advanceNextPaycheckDateIfNeeded } from './settings';
+import {
+  getTodayInUserTz,
+  advanceNextPaycheckDateIfNeeded,
+  parseAssistantSettingsUpdate,
+} from './settings';
 
 describe('getTodayInUserTz', () => {
   beforeEach(() => {
@@ -113,5 +117,41 @@ describe('advanceNextPaycheckDateIfNeeded', () => {
 
     expect(settings.nextPaycheckDate).toBe('2025-02-25');
     expect(redisMocks.set).toHaveBeenCalled();
+  });
+});
+
+describe('parseAssistantSettingsUpdate', () => {
+  it('parses projection-relevant fields', () => {
+    const parsed = parseAssistantSettingsUpdate({
+      paycheckAmount: 2150,
+      nextPaycheckDate: '2026-10-17',
+      nextBonusDate: '2026-10-31',
+      minBalance: 500,
+      timezone: 'America/New_York',
+    });
+    expect(parsed).toEqual({
+      updates: {
+        paycheckAmount: 2150,
+        nextPaycheckDate: '2026-10-17',
+        nextBonusDate: '2026-10-31',
+        minBalance: 500,
+        timezone: 'America/New_York',
+      },
+    });
+  });
+
+  it('rejects non-objects and empty payloads', () => {
+    expect(parseAssistantSettingsUpdate([])).toEqual({
+      error: 'Request body must be a JSON object',
+    });
+    expect(parseAssistantSettingsUpdate({})).toMatchObject({
+      error: expect.stringMatching(/at least one/i),
+    });
+  });
+
+  it('rejects invalid paycheckAmount', () => {
+    expect(parseAssistantSettingsUpdate({ paycheckAmount: -1 })).toEqual({
+      error: 'paycheckAmount must be a non-negative number',
+    });
   });
 });
