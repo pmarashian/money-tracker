@@ -10,6 +10,8 @@ export interface UserSettings {
   bonusAmount?: number; // Optional bonus amount
   nextPaycheckDate?: string; // Optional ISO date string for next payday (used by health projection)
   timezone?: string; // IANA timezone for "today" in payday and health calculations
+  /** Floor used by in-app snapshot recompute when set (else snapshot / default). */
+  minBalance?: number;
 }
 
 /**
@@ -43,6 +45,9 @@ export async function getUserSettings(userId: string): Promise<UserSettings> {
       ...(typeof settings.bonusAmount === 'number' ? { bonusAmount: settings.bonusAmount } : {}),
       nextPaycheckDate: typeof settings.nextPaycheckDate === 'string' ? settings.nextPaycheckDate : undefined,
       ...(typeof settings.timezone === 'string' && settings.timezone.length > 0 ? { timezone: settings.timezone } : {}),
+      ...(typeof settings.minBalance === 'number' && Number.isFinite(settings.minBalance)
+        ? { minBalance: settings.minBalance }
+        : {}),
     };
   } catch (error) {
     console.error('Error parsing user settings:', error);
@@ -128,6 +133,13 @@ export async function updateUserSettings(userId: string, updates: Partial<UserSe
       ? updates.timezone.trim()
       : undefined;
   }
+  if ('minBalance' in updates) {
+    if (updates.minBalance === undefined || updates.minBalance === null) {
+      delete newSettings.minBalance;
+    } else if (typeof updates.minBalance === 'number' && Number.isFinite(updates.minBalance)) {
+      newSettings.minBalance = updates.minBalance;
+    }
+  }
 
   // Validate the updated settings
   const validationError = validateUserSettings(newSettings);
@@ -183,5 +195,119 @@ function validateUserSettings(settings: UserSettings): string | null {
     }
   }
 
+  if (settings.minBalance !== undefined && settings.minBalance !== null) {
+    if (typeof settings.minBalance !== 'number' || isNaN(settings.minBalance) || settings.minBalance < 0) {
+      return 'Min balance must be a non-negative number';
+    }
+  }
+
   return null; // Valid
+}
+
+/** Keys the assistant may sync via PATCH /api/settings/sync. */
+export const ASSISTANT_SETTINGS_KEYS = [
+  'balance',
+  'paycheckAmount',
+  'nextBonusDate',
+  'bonusAmount',
+  'nextPaycheckDate',
+  'timezone',
+  'minBalance',
+] as const satisfies readonly (keyof UserSettings)[];
+
+export type AssistantSettingsUpdate = Partial<
+  Pick<UserSettings, (typeof ASSISTANT_SETTINGS_KEYS)[number]>
+>;
+
+/**
+ * Parse a partial settings object for assistant sync. Unknown keys are ignored.
+ */
+export function parseAssistantSettingsUpdate(
+  body: unknown
+): { updates: AssistantSettingsUpdate } | { error: string } {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { error: 'Request body must be a JSON object' };
+  }
+  const record = body as Record<string, unknown>;
+  const updates: AssistantSettingsUpdate = {};
+  let hasField = false;
+
+  if ('balance' in record) {
+    const n = typeof record.balance === 'number' ? record.balance : Number(record.balance);
+    if (!Number.isFinite(n)) return { error: 'balance must be a number' };
+    updates.balance = n;
+    hasField = true;
+  }
+  if ('paycheckAmount' in record) {
+    const n =
+      typeof record.paycheckAmount === 'number'
+        ? record.paycheckAmount
+        : Number(record.paycheckAmount);
+    if (!Number.isFinite(n) || n < 0) {
+      return { error: 'paycheckAmount must be a non-negative number' };
+    }
+    updates.paycheckAmount = n;
+    hasField = true;
+  }
+  if ('nextBonusDate' in record) {
+    if (typeof record.nextBonusDate !== 'string' || !record.nextBonusDate.trim()) {
+      return { error: 'nextBonusDate must be a non-empty string' };
+    }
+    updates.nextBonusDate = record.nextBonusDate.trim();
+    hasField = true;
+  }
+  if ('bonusAmount' in record) {
+    if (record.bonusAmount === null || record.bonusAmount === undefined) {
+      updates.bonusAmount = undefined;
+    } else {
+      const n =
+        typeof record.bonusAmount === 'number' ? record.bonusAmount : Number(record.bonusAmount);
+      if (!Number.isFinite(n) || n < 0) {
+        return { error: 'bonusAmount must be a non-negative number' };
+      }
+      updates.bonusAmount = n;
+    }
+    hasField = true;
+  }
+  if ('nextPaycheckDate' in record) {
+    if (record.nextPaycheckDate === null || record.nextPaycheckDate === undefined) {
+      updates.nextPaycheckDate = undefined;
+    } else if (typeof record.nextPaycheckDate !== 'string' || !record.nextPaycheckDate.trim()) {
+      return { error: 'nextPaycheckDate must be a string' };
+    } else {
+      updates.nextPaycheckDate = record.nextPaycheckDate.trim();
+    }
+    hasField = true;
+  }
+  if ('timezone' in record) {
+    if (record.timezone === null || record.timezone === undefined) {
+      updates.timezone = undefined;
+    } else if (typeof record.timezone !== 'string') {
+      return { error: 'timezone must be a string' };
+    } else {
+      updates.timezone = record.timezone.trim() || undefined;
+    }
+    hasField = true;
+  }
+  if ('minBalance' in record) {
+    if (record.minBalance === null || record.minBalance === undefined) {
+      updates.minBalance = undefined;
+    } else {
+      const n =
+        typeof record.minBalance === 'number' ? record.minBalance : Number(record.minBalance);
+      if (!Number.isFinite(n) || n < 0) {
+        return { error: 'minBalance must be a non-negative number' };
+      }
+      updates.minBalance = n;
+    }
+    hasField = true;
+  }
+
+  if (!hasField) {
+    return {
+      error: `Body must include at least one of: ${ASSISTANT_SETTINGS_KEYS.join(', ')}`,
+    };
+  }
+
+  return { updates };
 }
