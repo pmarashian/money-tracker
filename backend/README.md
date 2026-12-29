@@ -217,6 +217,6 @@ Home (`GET /api/snapshot`) shows the same computation after every push or settin
 
 ## POST `/api/snapshot/push`
 
-Push **bank facts** (available balance, `as_of`, `paycheck_anchor_friday`, `projection_inputs`). The app recomputes the Home snapshot after each push. Projected result fields are optional stubs for backward compatibility.
+Push **bank facts** (available balance, `as_of`, `paycheck_anchor_friday`, `projection_inputs`). **`projection_inputs.utility_history` is required** — without it Duke/water fall back to fixed $350/$500 and the request is rejected (`400`). The app recomputes the Home snapshot after each push. Projected result fields are optional stubs for backward compatibility.
 
 See [../docs/push-api.md](../docs/push-api.md) for the full request/response contract and what the external daily alert must send.

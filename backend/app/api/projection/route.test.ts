@@ -106,8 +106,10 @@ describe('GET /api/projection', () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.today).toBe('2026-12-29');
-    expect(body.low_before_next_bonus).toEqual({ amount: 791.74, date: '2027-01-12' });
+    expect(body.low_before_next_bonus).toEqual({ amount: 537.78, date: '2027-01-28' });
     expect(body.topoff_needed_now).toBe(0);
+    expect(body.topoff_needed_now_by).toBeNull();
+    expect(body.status).toBe('on_track');
     expect(body.engine_version).toBeTruthy();
     expect(body.owed).toEqual([]);
   });

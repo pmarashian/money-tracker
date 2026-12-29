@@ -38,9 +38,12 @@ Preferred payload is **bank facts only** — not a precomputed low / top-off:
 | --- | --- | --- |
 | `as_of` | yes | ISO datetime of the bank pull |
 | `current_available_balance` | yes | Chase available balance |
+| `projection_inputs` | **yes** | Must include `utility_history` (see below) |
+| `projection_inputs.utility_history` | **yes** | Last-year Duke/water amounts by billing month; without it the engine falls back to $350/$500 |
 | `paycheck_anchor_friday` | recommended | Nominal Friday for the biweekly payday calendar |
-| `projection_inputs` | recommended | Pending, utility history, paid-this-cycle (see below) |
 | `email` | if no default | Target user |
+
+Push requests **without** `projection_inputs` or without a non-empty `utility_history` are rejected with `400`.
 
 `projection_inputs` shape:
 
@@ -58,7 +61,7 @@ Preferred payload is **bank facts only** — not a precomputed low / top-off:
 }
 ```
 
-Legacy full projected payloads (with `projected_low_to_bonus`, `status`, `bills`, …) are still accepted for compatibility, but **after each push the app recomputes** and Home shows the engine result, not the assistant’s stubs.
+Legacy full projected payloads (with `projected_low_to_bonus`, `status`, `bills`, …) are still accepted for compatibility **as long as `projection_inputs.utility_history` is present**, but **after each push the app recomputes** and Home shows the engine result, not the assistant’s stubs.
 
 ### Example (baseline-only)
 

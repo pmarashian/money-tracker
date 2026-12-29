@@ -34,155 +34,90 @@ export const DEC29_PROJECTION_INPUTS: ProjectionInputs = {
   paid_this_cycle: [{ name: 'Spectrum', date: '2026-12-28' }],
 };
 
+function monthly(
+  name: string,
+  amount: number,
+  day: number,
+  nextDate: string,
+  externalKey: string,
+  extra: Partial<RecurringPattern> = {}
+): RecurringPattern {
+  return {
+    name,
+    amount,
+    frequency: 'monthly',
+    typicalDayOfMonth: day,
+    nextDate,
+    externalKey,
+    source: 'auto',
+    ...extra,
+  };
+}
+
 /**
  * Recurring Chase bills after the Dec 29 decisions.
  * Past nextDates (before 2026-12-29) are assumed paid and only future cycles project.
  */
 export const DEC29_RECURRING: RecurringPattern[] = [
-  {
-    name: 'Rent (Zelle to Sacha)',
-    amount: 3700,
-    frequency: 'monthly',
-    typicalDayOfMonth: 31,
-    nextDate: '2026-12-31',
-    externalKey: 'chase:rent',
-    source: 'auto',
-  },
+  monthly('Rent (Zelle to Sacha)', 3700, 31, '2026-12-31', 'chase:rent'),
   {
     name: 'Elvia York (Zelle)',
     amount: 455,
     frequency: 'weekly',
     pinWeekday: 1,
-    nextDate: '2027-01-05',
+    nextDate: '2027-01-04',
     externalKey: 'chase:elvia',
     source: 'auto',
   },
+  monthly('Duke Energy', 350, 25, '2027-01-25', 'chase:duke'),
+  monthly(
+    'City of Clearwater (water/utilities)',
+    500,
+    29,
+    '2026-12-29',
+    'chase:water'
+  ),
+  // day 17 → Jan 17 is Sunday → rolls to Mon Jan 19
+  monthly('American Income Life', 399.64, 17, '2027-01-19', 'chase:ail'),
+  monthly('US IAS Membership', 50, 28, '2027-01-28', 'chase:usias'),
+  monthly('Spectrum', 50, 28, '2026-12-28', 'chase:spectrum'),
+  monthly('Spectrum Mobile', 62.49, 1, '2027-01-01', 'chase:spectrum-mobile'),
+  monthly('Wohven', 61.85, 2, '2027-01-02', 'chase:wohven'),
+  monthly('DigitalOcean', 21.89, 2, '2027-01-02', 'chase:digitalocean'),
+  monthly('Patreon', 2.0, 2, '2027-01-02', 'chase:patreon'),
+  // Alpine Gold: $17.17 on the 1st, 8th, 15th, 22nd
+  monthly('Alpine Gold auto-buy (1st)', 17.17, 1, '2027-01-01', 'chase:alpine-1'),
+  monthly('Alpine Gold auto-buy (8th)', 17.17, 8, '2027-01-08', 'chase:alpine-8'),
+  monthly('Alpine Gold auto-buy (15th)', 17.17, 15, '2027-01-15', 'chase:alpine-15'),
+  monthly('Alpine Gold auto-buy (22nd)', 17.17, 22, '2027-01-22', 'chase:alpine-22'),
   {
-    name: 'Duke Energy',
-    amount: 350,
-    frequency: 'monthly',
-    typicalDayOfMonth: 25,
-    nextDate: '2027-01-25',
-    externalKey: 'chase:duke',
-    source: 'auto',
-  },
-  {
-    name: 'City of Clearwater (water/utilities)',
-    amount: 500,
-    frequency: 'monthly',
-    typicalDayOfMonth: 29,
-    nextDate: '2026-12-29',
-    externalKey: 'chase:water',
-    source: 'auto',
-  },
-  {
-    name: 'American Income Life',
-    amount: 399.64,
-    frequency: 'monthly',
-    typicalDayOfMonth: 12,
-    nextDate: '2027-01-12',
-    externalKey: 'chase:ail',
-    source: 'auto',
-  },
-  {
-    name: 'US IAS Membership',
-    amount: 50,
-    frequency: 'monthly',
-    typicalDayOfMonth: 28,
-    nextDate: '2027-01-28',
-    externalKey: 'chase:usias',
-    source: 'auto',
-  },
-  {
-    name: 'Spectrum',
-    amount: 50,
-    frequency: 'monthly',
-    typicalDayOfMonth: 28,
-    nextDate: '2026-12-28', // past → assumed paid; next cycle ~Jan 28
-    externalKey: 'chase:spectrum',
-    source: 'auto',
-  },
-  {
-    name: 'Capital One',
+    name: 'Flag Service',
     amount: 25,
-    frequency: 'monthly',
-    typicalDayOfMonth: 15,
-    nextDate: '2027-01-15',
-    externalKey: 'chase:capone-25',
+    frequency: 'biweekly',
+    nextDate: '2027-01-04',
+    externalKey: 'chase:flag',
     source: 'auto',
   },
-  {
-    name: 'Wells Fargo card autopay',
-    amount: 60,
-    frequency: 'monthly',
-    typicalDayOfMonth: 17,
-    nextDate: '2027-01-17',
-    externalKey: 'chase:wf',
-    source: 'auto',
-  },
-  {
-    name: 'Trump account',
-    amount: 50,
-    frequency: 'monthly',
-    typicalDayOfMonth: 2,
-    nextDate: '2027-01-02',
-    externalKey: 'chase:trump-2',
-    source: 'auto',
-  },
-  {
-    name: 'Trump account (mid-month)',
-    amount: 50,
-    frequency: 'monthly',
-    typicalDayOfMonth: 16,
-    nextDate: '2027-01-16',
-    externalKey: 'chase:trump-16',
-    source: 'auto',
-  },
-  {
-    name: 'Discover',
-    amount: 72.62,
-    frequency: 'monthly',
-    typicalDayOfMonth: 16,
-    nextDate: '2027-01-16',
-    externalKey: 'chase:discover',
-    source: 'auto',
-  },
-  {
-    name: 'Hiya Health',
-    amount: 37.45,
-    frequency: 'monthly',
-    typicalDayOfMonth: 23,
-    nextDate: '2027-01-23',
-    externalKey: 'chase:hiya',
-    source: 'auto',
-  },
-  {
-    name: 'Unity',
-    amount: 9,
-    frequency: 'monthly',
-    typicalDayOfMonth: 10,
-    nextDate: '2027-01-11',
-    externalKey: 'chase:unity',
-    source: 'auto',
-  },
-  {
-    name: 'GitHub',
-    amount: 19.02,
-    frequency: 'monthly',
-    typicalDayOfMonth: 8,
-    nextDate: '2027-01-08',
-    externalKey: 'chase:github',
-    source: 'auto',
-  },
-  {
-    name: 'Vercel Marketplace',
-    amount: 12,
-    frequency: 'monthly',
-    typicalDayOfMonth: 2,
-    nextDate: '2027-01-02',
-    externalKey: 'chase:vercel',
-    source: 'auto',
-  },
+  monthly('Transamerica IUL', 161.08, 10, '2027-01-11', 'chase:transamerica'), // Jan 10 Sunday → 11
+  monthly('The Assembly', 199, 11, '2027-01-11', 'chase:assembly'),
+  monthly('Capital One', 25, 15, '2027-01-15', 'chase:capone-25'),
+  monthly('Amex autopay', 110, 15, '2027-01-15', 'chase:amex'),
+  monthly('Trump account', 50, 2, '2027-01-02', 'chase:trump-2'),
+  monthly('Trump account (mid-month)', 50, 16, '2027-01-16', 'chase:trump-16'),
+  monthly('Discover', 72.62, 16, '2027-01-16', 'chase:discover'),
+  monthly('Credit One', 5.75, 16, '2027-01-16', 'chase:creditone'),
+  monthly('Wells Fargo card autopay', 60, 17, '2027-01-19', 'chase:wf'), // Jan 17 Sunday → 19
+  monthly('Upgrade loan', 168.78, 17, '2027-01-19', 'chase:upgrade'),
+  monthly('Vercel', 20, 17, '2027-01-19', 'chase:vercel'),
+  // Two $6 Marketplace charges/month modeled as $12 once (acceptance / harness).
+  // Live saved row may still be $6 until confirmed — see PR data-fix notes.
+  monthly('Vercel Marketplace', 12, 2, '2027-01-02', 'chase:vercel-marketplace'),
+  monthly('Hiya Health', 37.45, 23, '2027-01-23', 'chase:hiya'),
+  monthly('AT&T', 53.74, 26, '2027-01-26', 'chase:att'),
+  // GitHub day 2 → Jan 2 Saturday → rolls to Mon Jan 4
+  monthly('GitHub', 19.02, 2, '2027-01-04', 'chase:github'),
+  monthly('Unity', 9, 6, '2027-01-06', 'chase:unity'),
+
   // Deactivated school placeholders (engine uses monthly transfer instead)
   {
     name: "Vivian's school (Cash App)",

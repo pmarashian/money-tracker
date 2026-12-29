@@ -33,15 +33,20 @@ function isDateOnly(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 }
 
+export type ParseProjectionInputsResult =
+  | { inputs: ProjectionInputs }
+  | { error: string };
+
 /**
- * Parse optional projection_inputs from a push body. Returns undefined when absent.
- * Invalid shapes yield { error }.
+ * Parse projection_inputs from a push body.
+ * `utility_history` is required — without it Duke/water fall back to fixed amounts.
  */
-export function parseProjectionInputs(
-  value: unknown
-): { inputs: ProjectionInputs } | { error: string } | { inputs: undefined } {
+export function parseProjectionInputs(value: unknown): ParseProjectionInputsResult {
   if (value === undefined || value === null) {
-    return { inputs: undefined };
+    return {
+      error:
+        'projection_inputs is required and must include utility_history (Duke/water last-year amounts)',
+    };
   }
   if (!isRecord(value)) {
     return { error: 'projection_inputs must be an object' };
@@ -78,36 +83,42 @@ export function parseProjectionInputs(
     inputs.pending = pending;
   }
 
-  if ('utility_history' in value) {
-    if (value.utility_history === null || value.utility_history === undefined) {
-      // omit
-    } else if (!isRecord(value.utility_history)) {
-      return { error: 'projection_inputs.utility_history must be an object' };
-    } else {
-      const history: Record<string, Record<string, number>> = {};
-      for (const [payee, months] of Object.entries(value.utility_history)) {
-        if (!isRecord(months)) {
-          return { error: `projection_inputs.utility_history["${payee}"] must be an object` };
-        }
-        const monthMap: Record<string, number> = {};
-        for (const [ym, amt] of Object.entries(months)) {
-          if (!/^\d{4}-\d{2}$/.test(ym)) {
-            return {
-              error: `projection_inputs.utility_history["${payee}"] key "${ym}" must be YYYY-MM`,
-            };
-          }
-          if (!isFiniteNumber(amt)) {
-            return {
-              error: `projection_inputs.utility_history["${payee}"]["${ym}"] must be a number`,
-            };
-          }
-          monthMap[ym] = amt;
-        }
-        history[payee] = monthMap;
-      }
-      inputs.utility_history = history;
-    }
+  if (!('utility_history' in value) || value.utility_history === null || value.utility_history === undefined) {
+    return {
+      error:
+        'projection_inputs.utility_history is required (without it Duke/water fall back to $350/$500)',
+    };
   }
+  if (!isRecord(value.utility_history)) {
+    return { error: 'projection_inputs.utility_history must be an object' };
+  }
+  const history: Record<string, Record<string, number>> = {};
+  for (const [payee, months] of Object.entries(value.utility_history)) {
+    if (!isRecord(months)) {
+      return { error: `projection_inputs.utility_history["${payee}"] must be an object` };
+    }
+    const monthMap: Record<string, number> = {};
+    for (const [ym, amt] of Object.entries(months)) {
+      if (!/^\d{4}-\d{2}$/.test(ym)) {
+        return {
+          error: `projection_inputs.utility_history["${payee}"] key "${ym}" must be YYYY-MM`,
+        };
+      }
+      if (!isFiniteNumber(amt)) {
+        return {
+          error: `projection_inputs.utility_history["${payee}"]["${ym}"] must be a number`,
+        };
+      }
+      monthMap[ym] = amt;
+    }
+    history[payee] = monthMap;
+  }
+  if (Object.keys(history).length === 0) {
+    return {
+      error: 'projection_inputs.utility_history must include at least one payee',
+    };
+  }
+  inputs.utility_history = history;
 
   if ('paid_this_cycle' in value) {
     if (!Array.isArray(value.paid_this_cycle)) {

@@ -177,8 +177,8 @@ describe('acceptance: Dec 29 2026 baseline (date-based)', () => {
     });
     // No Elvia owed weeks
     expect(result.owed).toEqual([]);
-    // Low / topoff under date-based rules with this fixture
-    expect(result.low_before_next_bonus).toEqual({ amount: 791.74, date: '2027-01-12' });
+    // Low / topoff under date-based rules with the full Dec 29 bill list
+    expect(result.low_before_next_bonus).toEqual({ amount: 537.78, date: '2027-01-28' });
     expect(result.topoff_needed_now).toBe(0);
     expect(result.topoff_needed_now_exact).toBe(0);
     expect(result.topoff_needed_now_by).toBeNull();

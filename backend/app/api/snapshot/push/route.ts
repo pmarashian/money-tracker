@@ -66,9 +66,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: validation.error }, { status: 400 });
   }
 
-  if (parsedInputs.inputs) {
-    validation.snapshot.projection_inputs = parsedInputs.inputs;
-  }
+  validation.snapshot.projection_inputs = parsedInputs.inputs;
 
   const userId = await resolveUserIdByEmail(email);
   if (!userId) {
