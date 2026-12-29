@@ -1,25 +1,66 @@
 # Assistant snapshot push API
 
-The Money Tracker backend accepts financial snapshots pushed by Phillip’s assistant. The mobile app reads the latest snapshot for the logged-in user via `GET /api/snapshot`.
+Money Tracker is the **projection engine**. The assistant pushes bank facts; the app computes the Chase bill-coverage forecast. Home and `GET /api/projection` always use that same computation.
+
+## How the projection works (plain words)
+
+1. Start from the **pushed Chase available balance** (pending items are already taken out of that number).
+2. Walk **day by day** from today through the next quarterly bonus (and then to the following bonus for the after-bonus top-off).
+3. On each day, apply paychecks and every active bill whose **scheduled date** is that day.
+4. **Past-dated bills are assumed paid.** If a bill’s stored `nextDate` is before today, it is not subtracted again — the starting balance is treated as already reflecting it. Only future occurrences are projected.
+5. There is **no** Elvia owed-weeks carry-forward and **no** past-due grace period. Elvia is simply **$455 every Monday from today forward** (Monday pin).
+6. Special schedules still apply going forward:
+   - **Rent** on the last calendar day of each month (no weekend roll).
+   - **School** from Jan 2027: one Chase→Ally transfer on the 1st (next business day if the 1st is a weekend/holiday) = Mondays in that month × $205 + $358 Washburn. Individual Vivian/Washburn rows are not also counted.
+   - **Duke / water** amounts from the same billing month last year (`utility_history`), not fixed $350/$500.
+7. Floor is **$500**. Top-off needed now = $500 minus the lowest balance before the next bonus, rounded **up** to the next $100. Deadline = the **day before** the first day under $500.
+8. Pending / `paid_this_cycle` items are used only to **avoid projecting the same occurrence twice** (they are already in the available balance).
 
 ## Authentication
 
 - **Push (assistant):** `Authorization: Bearer <MT_PUSH_TOKEN>`
-- **Read (app):** existing JWT (`Authorization: Bearer <login token>` or `auth-token` cookie)
+- **Read projection (assistant):** same bearer token on `GET /api/projection`
+- **Read Home snapshot (app):** existing JWT (`Authorization: Bearer <login token>` or `auth-token` cookie)
 
-`MT_PUSH_TOKEN` must be set on Vercel. If it is unset, push requests receive `503`.
+`MT_PUSH_TOKEN` must be set on Vercel. If it is unset, push / projection requests receive `503`.
 
 ## Target user
 
 Push requests identify the account with an **`email`** field in the JSON body (must match the user’s login email in Redis).
 
-Optionally set **`MT_PUSH_DEFAULT_USER_EMAIL`** on the server so the assistant can omit `email` when there is only one user.
+Optionally set **`MT_PUSH_DEFAULT_USER_EMAIL`** on the server so the assistant can omit `email` when there is only one user. `GET /api/projection` and `GET /api/inputs` always use that default email.
 
-The bearer token proves the caller is the assistant; **email** selects which user receives the snapshot (one shared push secret, multiple users later).
+## What the external push must send
 
-## POST `/api/snapshot/push`
+Preferred payload is **bank facts only** — not a precomputed low / top-off:
 
-### Example
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `as_of` | yes | ISO datetime of the bank pull |
+| `current_available_balance` | yes | Chase available balance |
+| `paycheck_anchor_friday` | recommended | Nominal Friday for the biweekly payday calendar |
+| `projection_inputs` | recommended | Pending, utility history, paid-this-cycle (see below) |
+| `email` | if no default | Target user |
+
+`projection_inputs` shape:
+
+```json
+"projection_inputs": {
+  "pending": [
+    { "date": "2026-12-28", "name": "US IAS Membership", "amount": -380, "one_time": true },
+    { "date": "2026-12-28", "name": "Spectrum", "amount": -50 }
+  ],
+  "utility_history": {
+    "Duke Energy": { "2025-12": 290.21, "2026-01": 363.63 },
+    "City of Clearwater (water/utilities)": { "2025-12": 619.51, "2026-01": 676.93 }
+  },
+  "paid_this_cycle": [{ "name": "Spectrum", "date": "2026-12-28" }]
+}
+```
+
+Legacy full projected payloads (with `projected_low_to_bonus`, `status`, `bills`, …) are still accepted for compatibility, but **after each push the app recomputes** and Home shows the engine result, not the assistant’s stubs.
+
+### Example (baseline-only)
 
 ```bash
 curl -sS -X POST "https://money-tracker-backend.vercel.app/api/snapshot/push" \
@@ -27,18 +68,19 @@ curl -sS -X POST "https://money-tracker-backend.vercel.app/api/snapshot/push" \
   -H "Authorization: Bearer YOUR_MT_PUSH_TOKEN" \
   -d '{
     "email": "you@example.com",
-    "as_of": "2026-10-07T16:00:00.000Z",
-    "current_available_balance": 4200.50,
-    "next_bonus_date": "2026-10-31",
-    "projected_low_to_bonus": { "amount": 150.00, "date": "2026-10-20" },
-    "topoff_needed_after_bonus": 800.00,
-    "following_bonus_date": "2027-01-31",
-    "low_after_topoff": { "amount": 200.00, "date": "2026-11-15" },
-    "status": "needs_topoff",
-    "topoff_needed_now": 250.00,
-    "bills": [
-      { "name": "Rent", "amount": 2100, "frequency": "monthly", "next_date": "2026-11-01" }
-    ]
+    "as_of": "2026-12-29T08:57:28-05:00",
+    "current_available_balance": 5338.91,
+    "paycheck_anchor_friday": "2027-01-01",
+    "projection_inputs": {
+      "pending": [
+        { "date": "2026-12-28", "name": "US IAS Membership", "amount": -380, "one_time": true }
+      ],
+      "utility_history": {
+        "Duke Energy": { "2026-01": 363.63 },
+        "City of Clearwater (water/utilities)": { "2025-12": 619.51, "2026-01": 676.93 }
+      },
+      "paid_this_cycle": [{ "name": "Spectrum", "date": "2026-12-28" }]
+    }
   }'
 ```
 
@@ -48,28 +90,25 @@ curl -sS -X POST "https://money-tracker-backend.vercel.app/api/snapshot/push" \
 {
   "ok": true,
   "userId": "...",
-  "as_of": "2026-10-07T16:00:00.000Z",
-  "received_at": "2026-10-07T16:00:01.123Z"
+  "as_of": "2026-12-29T08:57:28-05:00",
+  "received_at": "2026-12-29T16:00:01.123Z"
 }
 ```
 
 ### Storage
 
-- Latest (shown in the app): `mt:snapshot:{userId}` — may be the last assistant push or an app-side recompute after expense/settings edits (`source: app-recompute`).
-- Assistant baseline (bank balance / as-of for recomputes): `mt:snapshot:assistant:{userId}` — updated only on push; the next push fully replaces it.
-- History: `mt:snapshot:history:{userId}` (last 90 entries, newest first; assistant pushes only)
+- Latest (shown in the app): `mt:snapshot:{userId}` — always the app engine result after push or settings/bill edits (`source: app-recompute`).
+- Assistant baseline (balance / as-of / `projection_inputs`): `mt:snapshot:assistant:{userId}` — updated only on push.
+- History: `mt:snapshot:history:{userId}` (last 90 assistant pushes)
+
+## GET `/api/projection`
+
+Bearer `MT_PUSH_TOKEN`. Optional query: `today=YYYY-MM-DD`.
+
+Computes from the stored assistant baseline, settings, recurring list, and `projection_inputs`. Response includes `low_before_next_bonus`, `topoff_needed_now`, `topoff_needed_now_by`, `dip_cause`, `daily`, `bills`, `owed` (always `[]` under date-based rules), and `engine_version`.
+
+Without the push token → `401`.
 
 ## GET `/api/snapshot`
 
-Requires app login. Returns:
-
-```json
-{
-  "snapshot": { /* fields from push, plus any extra keys */ },
-  "as_of": "2026-10-07T16:00:00.000Z",
-  "received_at": "2026-10-07T16:00:01.123Z",
-  "stale": false
-}
-```
-
-`stale` is `true` when `as_of` is more than 3 days old.
+Requires app login. Returns the latest recomputed snapshot (same numbers as `/api/projection` for low, top-off, deadline, and bills). `stale` is `true` when `as_of` is more than 3 days old.

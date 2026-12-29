@@ -31,6 +31,8 @@ export interface AssistantRecurringAction {
   day?: number;
   typicalDayOfMonth?: number;
   nextDate?: string;
+  /** 0=Sun … 6=Sat; weekly bills only */
+  pinWeekday?: number;
 }
 
 export type AssistantRecurringActionResult =
@@ -187,6 +189,15 @@ function applyCreate(
     }
     nextDate = action.nextDate.trim();
   }
+  let pinWeekday: number | undefined;
+  if (action.pinWeekday !== undefined && action.pinWeekday !== null) {
+    const n =
+      typeof action.pinWeekday === 'number' ? action.pinWeekday : Number(action.pinWeekday);
+    if (!Number.isInteger(n) || n < 0 || n > 6) {
+      return { action: 'create', status: 'error', error: 'pinWeekday must be an integer 0–6' };
+    }
+    pinWeekday = n;
+  }
 
   const created: RecurringPattern = {
     id,
@@ -199,6 +210,7 @@ function applyCreate(
     ...(externalKey ? { externalKey } : {}),
     ...(typeof dayResult === 'number' ? { typicalDayOfMonth: dayResult } : {}),
     ...(nextDate !== undefined ? { nextDate } : {}),
+    ...(pinWeekday !== undefined ? { pinWeekday } : {}),
   };
   // Intentionally omit userEdited — assistant-managed rows stay assistant-editable.
   list.push(created);
@@ -297,6 +309,20 @@ function applyUpdate(
         return 'nextDate must be a string';
       }
       row.nextDate = action.nextDate.trim();
+    }
+    if (action.pinWeekday !== undefined) {
+      if (action.pinWeekday === null) {
+        delete row.pinWeekday;
+      } else {
+        const n =
+          typeof action.pinWeekday === 'number'
+            ? action.pinWeekday
+            : Number(action.pinWeekday);
+        if (!Number.isInteger(n) || n < 0 || n > 6) {
+          return 'pinWeekday must be an integer 0–6';
+        }
+        row.pinWeekday = n;
+      }
     }
   });
 }

@@ -201,6 +201,22 @@ Rules:
 }
 ```
 
+## GET `/api/projection`
+
+Assistant-readable Chase bill-coverage projection. Same auth as `/api/inputs` (`Bearer MT_PUSH_TOKEN` + `MT_PUSH_DEFAULT_USER_EMAIL`).
+
+Optional query: `today=YYYY-MM-DD` (defaults to the baseline `as_of` date).
+
+**How it works (date-based):** start from the pushed available balance; subtract each active bill on its scheduled date from today forward; **a bill whose next date is already before today is assumed paid** and is not projected again. Elvia is $455 every Monday from today forward (no owed-weeks carry). No past-due grace period. Rent = last calendar day of the month; from Jan 2027 one monthly school transfer replaces Vivian/Washburn rows; Duke/water use last-year amounts from `projection_inputs.utility_history`. Top-off deadline = day before the first day under $500.
+
+**Response `200`:** JSON with `today`, `as_of`, `start_available_balance`, `min_balance`, `next_bonus_date`, `following_bonus_date`, `paycheck_amount`, `low_before_next_bonus`, `topoff_needed_now`, `topoff_needed_now_exact`, `topoff_needed_now_by`, `dip_cause`, `topoff_needed_after_bonus`, `low_after_topoff`, `status`, `owed` (always `[]`), `bills`, `daily`, `engine_version`.
+
+Missing / invalid bearer → `401`. No assistant baseline → `404`.
+
+Home (`GET /api/snapshot`) shows the same computation after every push or settings/bill edit.
+
 ## POST `/api/snapshot/push`
 
-See [../docs/push-api.md](../docs/push-api.md).
+Push **bank facts** (available balance, `as_of`, `paycheck_anchor_friday`, `projection_inputs`). The app recomputes the Home snapshot after each push. Projected result fields are optional stubs for backward compatibility.
+
+See [../docs/push-api.md](../docs/push-api.md) for the full request/response contract and what the external daily alert must send.

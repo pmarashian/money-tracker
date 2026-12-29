@@ -4,23 +4,16 @@ import { getUserSettings, getTodayInUserTz } from './settings';
 import {
   DEFAULT_MIN_BALANCE,
   DEFAULT_TOPOFF_ROUND_UP,
-  computeFollowingBonusDate,
   paycheckAnchorFromNextActual,
-  recurringToProjectionBill,
-  nextBillDate,
-  runProjection,
-  type ProjectionBill,
 } from './projectionCore';
+import { computeProjection, projectionToMoneySnapshot } from './projectionEngine';
+import type { ProjectionInputs } from './projectionInputs';
 import {
   getAssistantSnapshotForUser,
   type MoneySnapshot,
   type StoredSnapshotEnvelope,
   saveRecomputedSnapshotForUser,
 } from './snapshot';
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function projectionTodayFromAssistant(assistant: MoneySnapshot, settingsTz?: string): string {
   const fromAsOf = assistant.as_of?.slice(0, 10);
@@ -45,10 +38,11 @@ function readPaycheckAnchor(
   return paycheckAnchorFromNextActual(today);
 }
 
-function activeRecurringBills(recurring: RecurringPattern[], today: string): ProjectionBill[] {
-  return recurring
-    .filter((p) => !p.inactive && !p.paused)
-    .map((p) => recurringToProjectionBill(p, today));
+function readProjectionInputs(assistant: MoneySnapshot): ProjectionInputs | undefined {
+  const raw = (assistant as MoneySnapshot & { projection_inputs?: ProjectionInputs })
+    .projection_inputs;
+  if (!raw || typeof raw !== 'object') return undefined;
+  return raw;
 }
 
 /**
@@ -77,11 +71,7 @@ export async function recomputeSnapshotForUser(
   }
 
   const today = projectionTodayFromAssistant(assistant, settings.timezone);
-  const nextBonusDate = settings.nextBonusDate;
   const paycheckAnchor = readPaycheckAnchor(assistant, settings.nextPaycheckDate, today);
-  const followingBonusDate = computeFollowingBonusDate(nextBonusDate, paycheckAnchor);
-
-  const bills = activeRecurringBills(recurring, today);
   const minBalance =
     typeof settings.minBalance === 'number' && Number.isFinite(settings.minBalance)
       ? settings.minBalance
@@ -93,84 +83,72 @@ export async function recomputeSnapshotForUser(
       ? assistant.topoff_round_up
       : DEFAULT_TOPOFF_ROUND_UP;
 
-  const scenario = runProjection({
+  const result = computeProjection({
     today,
+    asOf: assistant.as_of,
     startBalance: assistant.current_available_balance,
-    nextBonusDate,
-    followingBonusDate,
-    paycheckAmount: settings.paycheckAmount,
+    settings,
+    recurring,
+    projectionInputs: readProjectionInputs(assistant),
     paycheckAnchorFriday: paycheckAnchor,
-    bills,
     minBalance,
     topoffRoundUp,
   });
 
-  const low1 = scenario.low1Raw.balance;
-  const status: MoneySnapshot['status'] =
-    low1 >= minBalance && assistant.current_available_balance >= minBalance
-      ? 'on_track'
-      : 'needs_topoff';
-  const topoffNow = scenario.nowTop;
-
-  const carried: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(assistant)) {
-    if (
-      key === 'as_of' ||
-      key === 'current_available_balance' ||
-      key === 'next_bonus_date' ||
-      key === 'following_bonus_date' ||
-      key === 'projected_low_to_bonus' ||
-      key === 'topoff_needed_after_bonus' ||
-      key === 'low_after_topoff' ||
-      key === 'status' ||
-      key === 'topoff_needed_now' ||
-      key === 'bills' ||
-      key === 'balance_before_next_bonus' ||
-      key === 'source'
-    ) {
-      continue;
-    }
-    carried[key] = value;
-  }
-
-  const snapshot: MoneySnapshot = {
-    ...carried,
-    as_of: assistant.as_of,
-    current_available_balance: assistant.current_available_balance,
-    next_bonus_date: nextBonusDate,
-    following_bonus_date: followingBonusDate,
-    projected_low_to_bonus: {
-      amount: scenario.low1Raw.balance,
-      date: scenario.low1Raw.date,
-    },
-    topoff_needed_after_bonus: scenario.topOff,
-    topoff_needed_after_bonus_exact: scenario.topOffExact,
-    low_after_topoff: {
-      amount: scenario.low2.balance,
-      date: scenario.low2.date,
-    },
-    status,
-    topoff_needed_now: topoffNow,
-    topoff_needed_now_exact: scenario.nowTopExact,
-    topoff_needed_now_by: scenario.nowBy,
-    topoff_round_up: topoffRoundUp,
-    min_balance: minBalance,
-    balance_before_next_bonus: {
-      amount: scenario.beforeBonus.balance,
-      date: scenario.beforeBonus.date,
-    },
-    bills: bills.map((b) => ({
-      name: b.name,
-      amount: b.amount,
-      frequency: b.frequency,
-      next_date: nextBillDate(b, today) ?? today,
-    })),
-    source: 'app-recompute',
-  };
-
-  if (isRecord(assistant.scenarios)) {
-    snapshot.scenarios = assistant.scenarios;
-  }
+  const snapshot = projectionToMoneySnapshot(result, assistant);
 
   return saveRecomputedSnapshotForUser(userId, email, snapshot);
+}
+
+/**
+ * Compute a projection for the user without writing (used by GET /api/projection).
+ */
+export async function computeProjectionForUser(
+  userId: string,
+  todayOverride?: string
+): Promise<ReturnType<typeof computeProjection> | null> {
+  const assistantEnvelope = await getAssistantSnapshotForUser(userId);
+  if (!assistantEnvelope) {
+    return null;
+  }
+
+  const assistant = assistantEnvelope.snapshot;
+  const settings = await getUserSettings(userId);
+  const recurringRaw = await redisOps.get(redisKeys.recurring(userId));
+  let recurring: RecurringPattern[] = [];
+  if (recurringRaw) {
+    try {
+      recurring = JSON.parse(recurringRaw) as RecurringPattern[];
+    } catch {
+      recurring = [];
+    }
+  }
+
+  const today =
+    todayOverride && /^\d{4}-\d{2}-\d{2}$/.test(todayOverride)
+      ? todayOverride
+      : projectionTodayFromAssistant(assistant, settings.timezone);
+  const paycheckAnchor = readPaycheckAnchor(assistant, settings.nextPaycheckDate, today);
+  const minBalance =
+    typeof settings.minBalance === 'number' && Number.isFinite(settings.minBalance)
+      ? settings.minBalance
+      : typeof assistant.min_balance === 'number' && Number.isFinite(assistant.min_balance)
+        ? assistant.min_balance
+        : DEFAULT_MIN_BALANCE;
+  const topoffRoundUp =
+    typeof assistant.topoff_round_up === 'number' && Number.isFinite(assistant.topoff_round_up)
+      ? assistant.topoff_round_up
+      : DEFAULT_TOPOFF_ROUND_UP;
+
+  return computeProjection({
+    today,
+    asOf: assistant.as_of,
+    startBalance: assistant.current_available_balance,
+    settings,
+    recurring,
+    projectionInputs: readProjectionInputs(assistant),
+    paycheckAnchorFriday: paycheckAnchor,
+    minBalance,
+    topoffRoundUp,
+  });
 }

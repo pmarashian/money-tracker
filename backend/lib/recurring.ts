@@ -56,6 +56,11 @@ export interface RecurringPattern {
   inactive?: boolean;
   paused?: boolean;
   nextDate?: string;
+  /**
+   * Explicit weekday pin for weekly bills (0=Sun … 6=Sat).
+   * Prefer this over inferring weekday from a carried nextDate.
+   */
+  pinWeekday?: number;
 }
 
 export async function detectRecurringTransactions(userId: string): Promise<RecurringPattern[]> {

@@ -39,6 +39,11 @@ export interface MoneySnapshot {
   topoff_needed_now_by?: string | null;
   scenarios?: Record<string, unknown>;
   paycheck_anchor_friday?: string;
+  /** Bank facts for the in-app projection engine (pending, Elvia, utilities, …). */
+  projection_inputs?: import('./projectionInputs').ProjectionInputs;
+  owed?: { name: string; weeks: string[]; amount: number }[];
+  dip_cause?: { name: string; amount: number }[];
+  engine_version?: string;
 }
 
 export interface StoredSnapshotEnvelope {
@@ -95,69 +100,116 @@ function validateBill(value: unknown, index: number): SnapshotBill | string {
 
 /**
  * Validate assistant snapshot payload. Unknown top-level fields are kept on the snapshot object.
+ *
+ * Baseline-only pushes (bank facts for the in-app engine) need only as_of +
+ * current_available_balance. Projected result fields are optional stubs — the app
+ * recomputes them after push.
  */
 export function validateSnapshotPayload(body: unknown): SnapshotValidationResult {
   if (!isRecord(body)) {
     return { ok: false, error: 'Request body must be a JSON object' };
   }
 
-  const requiredChecks: Array<[string, (v: unknown) => boolean, string]> = [
-    ['as_of', isIsoDateTime, 'as_of must be an ISO datetime string'],
-    ['current_available_balance', isFiniteNumber, 'current_available_balance must be a number'],
-    ['next_bonus_date', (v) => typeof v === 'string' && v.trim().length > 0, 'next_bonus_date must be a string'],
-    ['topoff_needed_after_bonus', isFiniteNumber, 'topoff_needed_after_bonus must be a number'],
-    ['following_bonus_date', (v) => typeof v === 'string' && v.trim().length > 0, 'following_bonus_date must be a string'],
-    ['topoff_needed_now', isFiniteNumber, 'topoff_needed_now must be a number'],
-  ];
+  if (!isIsoDateTime(body.as_of)) {
+    return { ok: false, error: 'as_of must be an ISO datetime string' };
+  }
+  if (!isFiniteNumber(body.current_available_balance)) {
+    return { ok: false, error: 'current_available_balance must be a number' };
+  }
 
-  for (const [key, check, message] of requiredChecks) {
-    if (!check(body[key])) {
-      return { ok: false, error: message };
+  const hasLegacyProjected =
+    body.projected_low_to_bonus !== undefined ||
+    body.topoff_needed_after_bonus !== undefined ||
+    body.status !== undefined ||
+    body.bills !== undefined;
+
+  // Placeholder projected fields when the assistant sends bank facts only.
+  let projectedLow: SnapshotAmountDate = { amount: 0, date: (body.as_of as string).slice(0, 10) };
+  let lowAfterTopoff: SnapshotAmountDate = projectedLow;
+  let nextBonusDate =
+    typeof body.next_bonus_date === 'string' && body.next_bonus_date.trim()
+      ? body.next_bonus_date.trim()
+      : (body.as_of as string).slice(0, 10);
+  let followingBonusDate =
+    typeof body.following_bonus_date === 'string' && body.following_bonus_date.trim()
+      ? body.following_bonus_date.trim()
+      : nextBonusDate;
+  let topoffAfter = 0;
+  let topoffNow = 0;
+  let status: SnapshotStatus = 'on_track';
+  let bills: SnapshotBill[] = [];
+
+  if (hasLegacyProjected) {
+    const requiredChecks: Array<[string, (v: unknown) => boolean, string]> = [
+      [
+        'next_bonus_date',
+        (v) => typeof v === 'string' && v.trim().length > 0,
+        'next_bonus_date must be a string',
+      ],
+      ['topoff_needed_after_bonus', isFiniteNumber, 'topoff_needed_after_bonus must be a number'],
+      [
+        'following_bonus_date',
+        (v) => typeof v === 'string' && v.trim().length > 0,
+        'following_bonus_date must be a string',
+      ],
+      ['topoff_needed_now', isFiniteNumber, 'topoff_needed_now must be a number'],
+    ];
+
+    for (const [key, check, message] of requiredChecks) {
+      if (!check(body[key])) {
+        return { ok: false, error: message };
+      }
     }
-  }
 
-  if (body.status !== 'on_track' && body.status !== 'needs_topoff') {
-    return { ok: false, error: 'status must be "on_track" or "needs_topoff"' };
-  }
-
-  const projectedLow = validateAmountDate(body.projected_low_to_bonus, 'projected_low_to_bonus');
-  if (typeof projectedLow === 'string') {
-    return { ok: false, error: projectedLow };
-  }
-
-  const lowAfterTopoff = validateAmountDate(body.low_after_topoff, 'low_after_topoff');
-  if (typeof lowAfterTopoff === 'string') {
-    return { ok: false, error: lowAfterTopoff };
-  }
-
-  if (!Array.isArray(body.bills)) {
-    return { ok: false, error: 'bills must be an array' };
-  }
-
-  const bills: SnapshotBill[] = [];
-  for (let i = 0; i < body.bills.length; i++) {
-    const bill = validateBill(body.bills[i], i);
-    if (typeof bill === 'string') {
-      return { ok: false, error: bill };
+    if (body.status !== 'on_track' && body.status !== 'needs_topoff') {
+      return { ok: false, error: 'status must be "on_track" or "needs_topoff"' };
     }
-    bills.push(bill);
+
+    const pl = validateAmountDate(body.projected_low_to_bonus, 'projected_low_to_bonus');
+    if (typeof pl === 'string') {
+      return { ok: false, error: pl };
+    }
+    projectedLow = pl;
+
+    const la = validateAmountDate(body.low_after_topoff, 'low_after_topoff');
+    if (typeof la === 'string') {
+      return { ok: false, error: la };
+    }
+    lowAfterTopoff = la;
+
+    if (!Array.isArray(body.bills)) {
+      return { ok: false, error: 'bills must be an array' };
+    }
+    for (let i = 0; i < body.bills.length; i++) {
+      const bill = validateBill(body.bills[i], i);
+      if (typeof bill === 'string') {
+        return { ok: false, error: bill };
+      }
+      bills.push(bill);
+    }
+
+    nextBonusDate = body.next_bonus_date as string;
+    followingBonusDate = body.following_bonus_date as string;
+    topoffAfter = body.topoff_needed_after_bonus as number;
+    topoffNow = body.topoff_needed_now as number;
+    status = body.status as SnapshotStatus;
+
+    if (status === 'on_track' && topoffNow !== 0) {
+      return { ok: false, error: 'topoff_needed_now must be 0 when status is on_track' };
+    }
   }
 
   const snapshot = { ...body } as unknown as MoneySnapshot;
   snapshot.as_of = body.as_of as string;
   snapshot.current_available_balance = body.current_available_balance as number;
-  snapshot.next_bonus_date = body.next_bonus_date as string;
+  snapshot.next_bonus_date = nextBonusDate;
   snapshot.projected_low_to_bonus = projectedLow;
-  snapshot.topoff_needed_after_bonus = body.topoff_needed_after_bonus as number;
-  snapshot.following_bonus_date = body.following_bonus_date as string;
+  snapshot.topoff_needed_after_bonus = topoffAfter;
+  snapshot.following_bonus_date = followingBonusDate;
   snapshot.low_after_topoff = lowAfterTopoff;
-  snapshot.status = body.status as SnapshotStatus;
-  snapshot.topoff_needed_now = body.topoff_needed_now as number;
+  snapshot.status = status;
+  snapshot.topoff_needed_now = topoffNow;
   snapshot.bills = bills;
-
-  if (snapshot.status === 'on_track' && snapshot.topoff_needed_now !== 0) {
-    return { ok: false, error: 'topoff_needed_now must be 0 when status is on_track' };
-  }
 
   return { ok: true, snapshot };
 }

@@ -1,14 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { parseProjectionInputs } from '@/lib/projectionInputs';
 import {
   resolveUserIdByEmail,
   saveAssistantPushSnapshot,
   validateSnapshotPayload,
   verifyPushToken,
 } from '@/lib/snapshot';
+import { recomputeSnapshotForUser } from '@/lib/snapshotRecompute';
 
 /**
  * POST /api/snapshot/push
  * Assistant ingest: bearer MT_PUSH_TOKEN + target user email in body.
+ *
+ * Preferred payload is bank facts only (as_of, current_available_balance,
+ * paycheck_anchor_friday, projection_inputs). Projected result fields are
+ * optional stubs — the app recomputes the Home snapshot after each push.
  */
 export async function POST(request: NextRequest): Promise<NextResponse> {
   if (!process.env.MT_PUSH_TOKEN) {
@@ -49,10 +55,19 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     );
   }
 
+  const parsedInputs = parseProjectionInputs(record.projection_inputs);
+  if ('error' in parsedInputs) {
+    return NextResponse.json({ error: parsedInputs.error }, { status: 400 });
+  }
+
   const { email: _ignored, ...snapshotBody } = record;
   const validation = validateSnapshotPayload(snapshotBody);
   if (!validation.ok) {
     return NextResponse.json({ error: validation.error }, { status: 400 });
+  }
+
+  if (parsedInputs.inputs) {
+    validation.snapshot.projection_inputs = parsedInputs.inputs;
   }
 
   const userId = await resolveUserIdByEmail(email);
@@ -61,6 +76,13 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   }
 
   const envelope = await saveAssistantPushSnapshot(userId, email, validation.snapshot);
+
+  // Home always shows the app engine result, not the assistant's projected stubs.
+  try {
+    await recomputeSnapshotForUser(userId, email);
+  } catch (err) {
+    console.error('[snapshot/push] recompute after push failed', err);
+  }
 
   return NextResponse.json({
     ok: true,

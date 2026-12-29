@@ -8,6 +8,8 @@ export interface SyncBillInput {
   frequency: RecurringPattern['frequency'];
   typicalDayOfMonth?: number;
   nextDate?: string;
+  /** 0=Sun … 6=Sat; weekly bills only */
+  pinWeekday?: number;
 }
 
 export interface RecurringSyncDiff {
@@ -80,6 +82,7 @@ export function mergeRecurringFromSync(
         inactive: false,
         ...(bill.typicalDayOfMonth !== undefined ? { typicalDayOfMonth: bill.typicalDayOfMonth } : {}),
         ...(bill.nextDate !== undefined ? { nextDate: bill.nextDate } : {}),
+        ...(bill.pinWeekday !== undefined ? { pinWeekday: bill.pinWeekday } : {}),
       };
       existing.push(created);
       byKey.set(bill.externalKey, created);
@@ -117,6 +120,10 @@ export function mergeRecurringFromSync(
     }
     if (bill.nextDate !== undefined && current.nextDate !== bill.nextDate) {
       current.nextDate = bill.nextDate;
+      changed = true;
+    }
+    if (bill.pinWeekday !== undefined && current.pinWeekday !== bill.pinWeekday) {
+      current.pinWeekday = bill.pinWeekday;
       changed = true;
     }
     if (current.inactive) {
