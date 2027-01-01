@@ -3,6 +3,7 @@ import type { RecurringPattern } from './recurring';
 /** Mirrors chase_projection.py constants used on the Home snapshot. */
 export const DEFAULT_MIN_BALANCE = 500;
 export const DEFAULT_TOPOFF_ROUND_UP = 100;
+export const ENGINE_VERSION = '2.0.0';
 const PAYCHECK_INTERVAL_DAYS = 14;
 
 const HOLIDAYS = new Set([
@@ -13,6 +14,13 @@ const HOLIDAYS = new Set([
   '2027-01-01',
   '2027-01-18',
   '2027-02-15',
+  '2027-05-31',
+  '2027-06-19',
+  '2027-07-04',
+  '2027-09-06',
+  '2027-11-11',
+  '2027-11-25',
+  '2027-12-25',
 ]);
 
 export interface ProjectionBill {
@@ -23,19 +31,29 @@ export interface ProjectionBill {
   lastDate: string;
   isRent: boolean;
   pinWeekday?: number;
+  /** Explicit next occurrence (YYYY-MM-DD); preferred over reconstructing from lastDate alone. */
+  nextDate?: string;
+}
+
+export interface FlowEvent {
+  name: string;
+  amount: number;
 }
 
 export interface DayProjection {
   date: string;
   balance: number;
   strict: number;
+  flows: FlowEvent[];
 }
 
 export interface ProjectionScenarioResult {
   w1Raw: DayProjection[];
+  /** Lowest end-of-day balance strictly before next_bonus_date. */
   low1Raw: DayProjection;
   nowTop: number;
   nowTopExact: number;
+  /** Day before the first day below the floor (top-off deadline). */
   nowBy: string | null;
   w1: DayProjection[];
   balanceOnBonus: number;
@@ -56,6 +74,8 @@ export interface ProjectionInput {
   bills: ProjectionBill[];
   minBalance: number;
   topoffRoundUp: number;
+  /** Extra one-time flows keyed by date (owed Elvia weeks, AIL remainder, etc.). */
+  extraFlows?: Record<string, FlowEvent[]>;
 }
 
 export function parseDateOnlyUtc(dateStr: string): Date {
@@ -69,7 +89,7 @@ export function formatDateOnlyUtc(d: Date): string {
   return `${y}-${m}-${day}`;
 }
 
-function addDaysUtc(d: Date, days: number): Date {
+export function addDaysUtc(d: Date, days: number): Date {
   return new Date(d.getTime() + days * 24 * 60 * 60 * 1000);
 }
 
@@ -78,11 +98,11 @@ function addMonths(y: number, m: number, k = 1): [number, number] {
   return [y + Math.floor(m2 / 12), ((m2 % 12) + 12) % 12 + 1];
 }
 
-function lastDayOfMonth(year: number, month: number): number {
+export function lastDayOfMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month, 0)).getUTCDate();
 }
 
-function isBusinessDay(d: Date): boolean {
+export function isBusinessDay(d: Date): boolean {
   const dow = d.getUTCDay();
   if (dow === 0 || dow === 6) return false;
   return !HOLIDAYS.has(formatDateOnlyUtc(d));
@@ -107,6 +127,18 @@ export function rollBack(d: Date): Date {
 export function roundUpTopoff(amount: number, increment: number): number {
   if (amount <= 0 || !increment) return Math.round(Math.max(0, amount) * 100) / 100;
   return Math.ceil(Math.round(amount * 100) / 100 / increment) * increment;
+}
+
+/** Count Mondays in a calendar month (1–12). */
+export function countMondaysInMonth(year: number, month: number): number {
+  const last = lastDayOfMonth(year, month);
+  let count = 0;
+  for (let day = 1; day <= last; day += 1) {
+    if (new Date(Date.UTC(year, month - 1, day)).getUTCDay() === 1) {
+      count += 1;
+    }
+  }
+  return count;
 }
 
 /** Nominal Friday anchor such that rollBack(anchor) equals the next actual payday. */
@@ -190,7 +222,47 @@ function minGapDaysForFrequency(frequency: ProjectionBill['frequency']): number 
   }
 }
 
-function billDates(bill: ProjectionBill, start: string, end: string): string[] {
+/**
+ * Previous occurrence date so that stepping forward from lastDate yields nextDate.
+ * Rent uses the prior calendar month-end (not nextDate − 30).
+ */
+export function lastDateBeforeNext(
+  nextDate: string,
+  frequency: RecurringPattern['frequency'],
+  isRent: boolean
+): string {
+  const nd = parseDateOnlyUtc(nextDate);
+  if (isRent || frequency === 'monthly') {
+    if (isRent) {
+      return formatDateOnlyUtc(new Date(Date.UTC(nd.getUTCFullYear(), nd.getUTCMonth(), 0)));
+    }
+    let y = nd.getUTCFullYear();
+    let m = nd.getUTCMonth() + 1;
+    [y, m] = addMonths(y, m, -1);
+    const dom = Math.min(nd.getUTCDate(), lastDayOfMonth(y, m));
+    return formatDateOnlyUtc(new Date(Date.UTC(y, m - 1, dom)));
+  }
+  if (frequency === 'weekly') {
+    return formatDateOnlyUtc(addDaysUtc(nd, -7));
+  }
+  if (frequency === 'biweekly') {
+    return formatDateOnlyUtc(addDaysUtc(nd, -14));
+  }
+  if (frequency === 'semiannual') {
+    let y = nd.getUTCFullYear();
+    let m = nd.getUTCMonth() + 1;
+    [y, m] = addMonths(y, m, -6);
+    const dom = Math.min(nd.getUTCDate(), lastDayOfMonth(y, m));
+    return formatDateOnlyUtc(new Date(Date.UTC(y, m - 1, dom)));
+  }
+  // annual
+  let y = nd.getUTCFullYear() - 1;
+  const m = nd.getUTCMonth() + 1;
+  const dom = Math.min(nd.getUTCDate(), lastDayOfMonth(y, m));
+  return formatDateOnlyUtc(new Date(Date.UTC(y, m - 1, dom)));
+}
+
+export function billDates(bill: ProjectionBill, start: string, end: string): string[] {
   const startD = parseDateOnlyUtc(start);
   const endD = parseDateOnlyUtc(end);
   const lastD = parseDateOnlyUtc(bill.lastDate);
@@ -203,12 +275,19 @@ function billDates(bill: ProjectionBill, start: string, end: string): string[] {
       while (d.getUTCDay() !== bill.pinWeekday) {
         d = addDaysUtc(d, 1);
       }
+      // If an explicit nextDate is on/after start, align the pin walk to it.
+      if (bill.nextDate && bill.nextDate >= start && bill.nextDate <= end) {
+        const nd = parseDateOnlyUtc(bill.nextDate);
+        if (nd.getUTCDay() === bill.pinWeekday && nd >= d) {
+          d = nd;
+        }
+      }
       if (lastD >= d) {
-        d = addDaysUtc(d, 7);
+        d = addDaysUtc(d, step);
       }
       while (d <= endD) {
         out.push(formatDateOnlyUtc(d));
-        d = addDaysUtc(d, 7);
+        d = addDaysUtc(d, step);
       }
       return out;
     }
@@ -223,7 +302,8 @@ function billDates(bill: ProjectionBill, start: string, end: string): string[] {
     return out;
   }
 
-  // monthly / semiannual / annual: step month periods forward from lastDate
+  // monthly / semiannual / annual: step month periods forward from lastDate.
+  // lastDate is chosen (via lastDateBeforeNext) so the first step yields nextDate when set.
   const monthStep = calendarMonthStep(bill.frequency);
   const minGap = minGapDaysForFrequency(bill.frequency);
   let y = lastD.getUTCFullYear();
@@ -255,9 +335,10 @@ function simulate(
   end: string,
   bills: ProjectionBill[],
   payAmount: number,
-  pays: { actual: string }[]
+  pays: { actual: string }[],
+  extraFlows?: Record<string, FlowEvent[]>
 ): DayProjection[] {
-  const events = new Map<string, Array<{ name: string; amount: number }>>();
+  const events = new Map<string, FlowEvent[]>();
   const firstD = parseDateOnlyUtc(first);
   const endD = parseDateOnlyUtc(end);
 
@@ -279,6 +360,16 @@ function simulate(
     }
   }
 
+  if (extraFlows) {
+    for (const [date, flows] of Object.entries(extraFlows)) {
+      const dateD = parseDateOnlyUtc(date);
+      if (dateD < firstD || dateD > endD) continue;
+      const list = events.get(date) ?? [];
+      list.push(...flows);
+      events.set(date, list);
+    }
+  }
+
   const days: DayProjection[] = [];
   let bal = startBal;
   let d = new Date(firstD.getTime());
@@ -289,13 +380,13 @@ function simulate(
     const pre = Math.round((bal + debits) * 100) / 100;
     const delta = flows.reduce((s, f) => s + f.amount, 0);
     bal = Math.round((bal + delta) * 100) / 100;
-    days.push({ date: key, balance: bal, strict: Math.min(pre, bal) });
+    days.push({ date: key, balance: bal, strict: Math.min(pre, bal), flows: [...flows] });
     d = addDaysUtc(d, 1);
   }
   return days;
 }
 
-function lowOf(days: DayProjection[]): DayProjection {
+export function lowOf(days: DayProjection[]): DayProjection {
   return days.reduce((best, cur) => {
     if (cur.balance < best.balance) return cur;
     if (cur.balance === best.balance && cur.date < best.date) return cur;
@@ -312,24 +403,35 @@ function runScenario(
   payAmount: number,
   pays: { actual: string }[],
   floor: number,
-  topoffRoundUp: number
+  topoffRoundUp: number,
+  extraFlows?: Record<string, FlowEvent[]>
 ): ProjectionScenarioResult {
-  const w1Raw = simulate(startBal, today, bonus1, bills, payAmount, pays);
-  const low1Raw = lowOf(w1Raw);
-  const nowExact = Math.round(Math.max(0, floor - Math.min(startBal, low1Raw.balance)) * 100) / 100;
+  const w1Raw = simulate(startBal, today, bonus1, bills, payAmount, pays, extraFlows);
+  const beforeBonusDays = w1Raw.filter((x) => x.date < bonus1);
+  const low1Raw = lowOf(beforeBonusDays.length > 0 ? beforeBonusDays : w1Raw);
+  const nowExact =
+    Math.round(Math.max(0, floor - Math.min(startBal, low1Raw.balance)) * 100) / 100;
   const nowTop = roundUpTopoff(nowExact, topoffRoundUp);
   const below = w1Raw.filter((x) => x.balance < floor).map((x) => x.date);
-  const nowBy =
-    nowExact > 0 ? (startBal < floor ? today : below[0] ?? today) : null;
+  let nowBy: string | null = null;
+  if (nowExact > 0) {
+    const firstBelow = below[0] ?? today;
+    if (startBal < floor || firstBelow <= today) {
+      nowBy = today;
+    } else {
+      nowBy = formatDateOnlyUtc(addDaysUtc(parseDateOnlyUtc(firstBelow), -1));
+    }
+  }
 
-  const w1 = simulate(startBal + nowTop, today, bonus1, bills, payAmount, pays);
+  const w1 = simulate(startBal + nowTop, today, bonus1, bills, payAmount, pays, extraFlows);
   const balanceOnBonus = w1[w1.length - 1]?.balance ?? startBal;
   const first2 = formatDateOnlyUtc(addDaysUtc(parseDateOnlyUtc(bonus1), 1));
-  const w2Zero = simulate(0, first2, bonus2, bills, payAmount, pays);
-  const need = Math.round(Math.max(0, floor - Math.min(...w2Zero.map((x) => x.balance))) * 100) / 100;
+  const w2Zero = simulate(0, first2, bonus2, bills, payAmount, pays, extraFlows);
+  const need =
+    Math.round(Math.max(0, floor - Math.min(...w2Zero.map((x) => x.balance))) * 100) / 100;
   const topOffExact = Math.round(Math.max(0, need - balanceOnBonus) * 100) / 100;
   const topOff = roundUpTopoff(topOffExact, topoffRoundUp);
-  const w2 = simulate(balanceOnBonus + topOff, first2, bonus2, bills, payAmount, pays);
+  const w2 = simulate(balanceOnBonus + topOff, first2, bonus2, bills, payAmount, pays, extraFlows);
   const low2 = lowOf(w2);
 
   const beforeCandidates = w1Raw.filter((x) => x.date < bonus1);
@@ -382,20 +484,26 @@ export function recurringToProjectionBill(
   const periodDays = approxPeriodDays(pattern.frequency);
   const isWeekBased =
     pattern.frequency === 'weekly' || pattern.frequency === 'biweekly';
+  const isRent = isRentRecurring(pattern);
+
   let lastDate: string;
   if (pattern.nextDate) {
-    const nd = parseDateOnlyUtc(pattern.nextDate);
-    lastDate = formatDateOnlyUtc(addDaysUtc(nd, -periodDays));
+    lastDate = lastDateBeforeNext(pattern.nextDate, pattern.frequency, isRent);
   } else if (isWeekBased) {
     lastDate = today;
   } else {
-    // Place lastDate one period before today so the next step lands in-window.
     lastDate = formatDateOnlyUtc(addDaysUtc(parseDateOnlyUtc(today), -periodDays));
   }
 
+  // Explicit pin only — do not infer weekday from a carried nextDate.
   let pinWeekday: number | undefined;
-  if (pattern.frequency === 'weekly' && pattern.nextDate) {
-    pinWeekday = parseDateOnlyUtc(pattern.nextDate).getUTCDay();
+  if (
+    pattern.frequency === 'weekly' &&
+    typeof pattern.pinWeekday === 'number' &&
+    pattern.pinWeekday >= 0 &&
+    pattern.pinWeekday <= 6
+  ) {
+    pinWeekday = pattern.pinWeekday;
   }
 
   const dom =
@@ -413,8 +521,9 @@ export function recurringToProjectionBill(
     frequency: pattern.frequency,
     typicalDom: dom,
     lastDate,
-    isRent: isRentRecurring(pattern),
+    isRent,
     pinWeekday,
+    ...(pattern.nextDate ? { nextDate: pattern.nextDate } : {}),
   };
 }
 
@@ -444,6 +553,7 @@ export function runProjection(input: ProjectionInput): ProjectionScenarioResult 
     input.paycheckAmount,
     pays,
     input.minBalance,
-    input.topoffRoundUp
+    input.topoffRoundUp,
+    input.extraFlows
   );
 }
